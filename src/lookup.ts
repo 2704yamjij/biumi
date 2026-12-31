@@ -67,8 +67,3 @@ export async function findByName(name: string, id?:string): Promise<Guide | Choi
   const result: Guide | Choices = await res.json();
   return 'items' in result && !result.items.length ? null : result;
 }
-
-// 사진 담당: 선택한 사진 원본을 받아 같은 형식의 결과를 반환하세요. 인식 실패 시 null.
-export async function findByPhoto(_photo: File): Promise<Guide | null> {
-  return samples[0];
-}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   Camera,
   CircleHelp,
@@ -11,7 +11,8 @@ import { Item, Landscape } from "../Art";
 import { everyday } from '../everyday';
 import GuideMotion from '../GuideMotion';
 import { sceneFor } from '../motion';
-import { samples, findByName, findByPhoto, type Guide, type Choices } from "../lookup";
+import { samples, findByName, type Guide, type Choices } from "../lookup";
+import PhotoLookup from '../photo/PhotoLookup';
 import "./home.css";
 
 type Panel = "help" | "photo" | "loading" | "empty" | "error" | "parts" | "web" | "failed" | "limited" | Guide | Choices;
@@ -22,22 +23,13 @@ export default function Home() {
   const [text, setText] = useState("");
   const [dark, setDark] = useState(() => localStorage.getItem('biumi:ruined') === '1');
   const [panel, setPanel] = useState<Panel>("help");
-  const [photo, setPhoto] = useState<File>();
-  const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
   const [choices, setChoices] = useState<Choices>();
   const [parts, setParts] = useState<string[]>([]);
   const [part, setPart] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  const file = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const request = useRef(0);
-  useEffect(() => {
-    if (!photo) return;
-    const url = URL.createObjectURL(photo);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
   function open(next: Panel) {
     if (dialog.current) dialog.current.scrollTop = 0;
     setPanel(next);
@@ -62,7 +54,7 @@ export default function Home() {
       if(id===request.current) setPanel('failed');
     }
   }
-  async function lookup(value: string | File, itemId?:string, selected?:string) {
+  async function lookup(value: string, itemId?:string, selected?:string) {
     if (!value) {
       setError("물품 이름을 입력해 주세요.");
       input.current?.focus();
@@ -70,23 +62,18 @@ export default function Home() {
     }
     const id = ++request.current;
     if (!itemId) setChoices(undefined);
-    let term = '';
-    if (typeof value === 'string') {
-      setText(value);
-      const options = everyday(value);
-      if (!selected && !itemId) setParts(options);
-      term = selected ?? (itemId ? part : options[0]);
-      setPart(term);
-      if (!selected && !itemId && options.length > 1 && !['과자','과자봉지','과자상자'].includes(term) && !value.endsWith('캔')) {
-        open('parts');
-        return;
-      }
-    } else setParts([]);
+    setText(value);
+    const options = everyday(value);
+    if (!selected && !itemId) setParts(options);
+    const term = selected ?? (itemId ? part : options[0]);
+    setPart(term);
+    if (!selected && !itemId && options.length > 1 && !['과자','과자봉지','과자상자'].includes(term) && !value.endsWith('캔')) {
+      open('parts');
+      return;
+    }
     open("loading");
     try {
-      const result = await (typeof value === "string"
-        ? findByName(term,itemId)
-        : findByPhoto(value));
+      const result = await findByName(term,itemId);
       if (id === request.current) {
         setPanel(result ?? "empty");
         if (result && 'items' in result) setChoices(result);
@@ -128,7 +115,7 @@ export default function Home() {
               오존층마저 찢어 놓고, 우린 어디로 피하라는 거야?
             </>
           ) : (
-            "제품명이나 평소 부르는 이름으로 검색해 보세요."
+            "물품 이름을 검색하거나 사진으로 배출 방법을 찾아보세요."
           )}
         </p>
         <form
@@ -235,8 +222,7 @@ export default function Home() {
         aria-labelledby="heading"
         onClose={() => {
           request.current++;
-          setPhoto(undefined);
-          setPreview("");
+          setPanel('help');
           setError("");
         }}
         onClick={(e) => {
@@ -261,76 +247,11 @@ export default function Home() {
                 여러 품목이 나오면 버리려는 물품과 재질이 같은 항목을 골라 주세요.
               </p>
               <p>
-                사진 인식은 시연용으로 페트병 예시를 보여줘요.
-                사진은 전송하거나 저장하지 않아요.
+                카메라 버튼으로 촬영하거나 사진을 선택하세요. 기기에서 AI가 골판지, 유리, 금속, 종이, 플라스틱, 기타 폐기물 중 재질을 추정해요. 실제 품목을 선택하면 품목사전에서 배출 방법을 찾아요. 사진은 전송하거나 저장하지 않아요.
               </p>
             </>
           ) : panel === "photo" ? (
-            <>
-              <h2 id="heading">사진으로 찾기</h2>
-              <p>사진 인식은 시연용이에요. 어떤 사진을 선택해도 페트병 예시가 나와요.</p>
-              <input
-                type="file"
-                aria-label="사진 파일"
-                hidden
-                ref={file}
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!f) return;
-                  if (
-                    !["image/jpeg", "image/png", "image/webp"].includes(
-                      f.type,
-                    ) ||
-                    f.size > 10485760
-                  ) {
-                    setError(
-                      "10MB 이하의 JPG, PNG, WebP 사진을 선택해 주세요.",
-                    );
-                    return;
-                  }
-                  setPhoto(f);
-                  setError("");
-                }}
-              />
-              <button
-                className="mt-5 flex w-full flex-col items-center gap-3 rounded-xl border border-dashed border-emerald-400 bg-emerald-50 p-5 font-semibold text-emerald-800"
-                onClick={() => file.current?.click()}
-              >
-                {preview ? (
-                  <img
-                    width={300}
-                    height={160}
-                    className="h-40 object-contain"
-                    src={preview}
-                    alt="선택한 사진"
-                    onError={() => {
-                      setPhoto(undefined);
-                      setPreview("");
-                      setError(
-                        "사진을 열 수 없어요. 다른 사진을 선택해 주세요.",
-                      );
-                    }}
-                  />
-                ) : (
-                  <Camera />
-                )}
-                {preview ? "사진 변경" : "사진 선택"}
-              </button>
-              {error && (
-                <div role="alert" className="mt-2 text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-              <button
-                className="primary"
-                disabled={!photo}
-                onClick={() => photo && lookup(photo)}
-              >
-                배출 방법 보기
-              </button>
-            </>
+            <PhotoLookup onSelect={term => lookup(term)} />
           ) : panel === 'web' ? (
             <><h2 id="heading">‘{text}’ 검색 중…</h2><p role="status">웹에서 물건의 종류와 배출 방법을 확인하고 있어요.</p><div className="mt-6 space-y-3 motion-safe:animate-pulse" aria-hidden="true"><div className="h-3 rounded bg-emerald-100"/><div className="h-3 w-4/5 rounded bg-emerald-100"/></div></>
           ) : panel === 'failed' || panel === 'limited' ? (
@@ -365,12 +286,6 @@ export default function Home() {
                 {panel.category} {panel.example && "· 배출 방법 예시"}
               </b>
               <GuideMotion key={panel.name} kind={sceneFor(panel)} />
-              {panel.example && (
-                <p>
-                  아직 사진 인식을 연결하기 전이라
-                  페트병 예시를 보여드려요.
-                </p>
-              )}
               <ol className="mt-5 space-y-4">
                 {panel.steps.map((s, i) => (
                   <li key={i} className="flex gap-3">
