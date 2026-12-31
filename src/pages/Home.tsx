@@ -8,10 +8,14 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Item, Landscape } from "../Art";
-import { samples, findByName, findByPhoto, type Guide } from "../lookup";
+import { everyday } from '../everyday';
+import GuideMotion from '../GuideMotion';
+import { sceneFor } from '../motion';
+import { samples, findByName, findByPhoto, type Guide, type Choices } from "../lookup";
 import "./home.css";
 
-type Panel = "help" | "photo" | "loading" | "empty" | "error" | Guide;
+type Panel = "help" | "photo" | "loading" | "empty" | "error" | "parts" | "web" | "failed" | "limited" | Guide | Choices;
+const labels:Record<string,string> = {과자:'남은 과자', 과자봉지:'비닐 과자봉지', 과자상자:'종이 상자', 음료수병:'유리병', '카페 일회용컵':'플라스틱 컵',비닐:'비닐 포장',라면:'남은 라면'};
 const landscape = <Landscape />;
 const ruined = <Landscape angry />;
 export default function Home() {
@@ -21,7 +25,9 @@ export default function Home() {
   const [photo, setPhoto] = useState<File>();
   const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
-  const [demo, setDemo] = useState(false);
+  const [choices, setChoices] = useState<Choices>();
+  const [parts, setParts] = useState<string[]>([]);
+  const [part, setPart] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -33,30 +39,64 @@ export default function Home() {
     return () => URL.revokeObjectURL(url);
   }, [photo]);
   function open(next: Panel) {
-    setDemo(false);
+    if (dialog.current) dialog.current.scrollTop = 0;
     setPanel(next);
     setError("");
     dialog.current?.showModal();
   }
-  async function lookup(value: string | File) {
+  async function research(query:string){
+    if(!query) return lookup('');
+    const id=++request.current;
+    setText(query);
+    setParts([]);
+    setChoices(undefined);
+    open('web');
+    try {
+      const res=await fetch('/api/identify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:query})});
+      if(id!==request.current) return;
+      if(res.status===429) return setPanel('limited');
+      if(!res.ok) throw Error();
+      const data=await res.json();
+      if(id===request.current) setPanel(data.guide ?? 'empty');
+    }catch{
+      if(id===request.current) setPanel('failed');
+    }
+  }
+  async function lookup(value: string | File, itemId?:string, selected?:string) {
     if (!value) {
       setError("물품 이름을 입력해 주세요.");
       input.current?.focus();
       return;
     }
     const id = ++request.current;
+    if (!itemId) setChoices(undefined);
+    let term = '';
+    if (typeof value === 'string') {
+      setText(value);
+      const options = everyday(value);
+      if (!selected && !itemId) setParts(options);
+      term = selected ?? (itemId ? part : options[0]);
+      setPart(term);
+      if (!selected && !itemId && options.length > 1 && !['과자','과자봉지','과자상자'].includes(term) && !value.endsWith('캔')) {
+        open('parts');
+        return;
+      }
+    } else setParts([]);
     open("loading");
     try {
       const result = await (typeof value === "string"
-        ? findByName(value)
+        ? findByName(term,itemId)
         : findByPhoto(value));
       if (id === request.current) {
         setPanel(result ?? "empty");
-        setDemo(!!result?.example);
+        if (result && 'items' in result) setChoices(result);
       }
     } catch {
       if (id === request.current) setPanel("error");
     }
+  }
+  function partButtons(options:string[]) {
+    return <div className="mt-3 flex flex-wrap gap-2">{options.map(option=><button key={option} className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100" onClick={()=>lookup(text,undefined,option)}>{labels[option] ?? option}</button>)}</div>;
   }
   return (
     <main
@@ -88,7 +128,7 @@ export default function Home() {
               오존층마저 찢어 놓고, 우린 어디로 피하라는 거야?
             </>
           ) : (
-            "물품 이름이나 사진으로 분리배출 방법을 알아보세요."
+            "제품명이나 평소 부르는 이름으로 검색해 보세요."
           )}
         </p>
         <form
@@ -107,15 +147,16 @@ export default function Home() {
               return;
             }
             if (dark && !query) return input.current?.focus();
-            lookup(query);
+            research(query);
           }}
         >
           <input
             ref={input}
             name="item"
+            maxLength={80}
             autoComplete="off"
             aria-label="물품 이름"
-            placeholder="물품 이름을 입력해 주세요"
+            placeholder="예: 다 쓴 딱풀, 고장 난 무선 이어폰"
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -154,10 +195,7 @@ export default function Home() {
               <button
                 className="chip"
                 key={g.name}
-                onClick={() => {
-                  setText(g.name);
-                  open(g);
-                }}
+                onClick={() => research(g.name)}
               >
                 {g.name}
               </button>
@@ -184,7 +222,7 @@ export default function Home() {
                 ][i],
               }}
               key={g.category}
-              onClick={() => open(g)}
+              onClick={() => lookup(i === 5 ? '음식물' : g.name)}
             >
               <Item index={i} />
               {g.category}
@@ -217,21 +255,20 @@ export default function Home() {
             <>
               <h2 id="heading">이용 안내</h2>
               <p>
-                검색창에 물품 이름을 입력하고 돋보기를 누르세요. 사진으로
-                찾으려면 카메라 버튼을 눌러 사진을 선택하세요.
+                상품명이나 평소 쓰는 말로 검색하면 AI가 웹에서 물건을 찾고, 포장과 내용물을 어떻게 버릴지 알려드려요. 검색 결과에서 참고한 자료도 확인할 수 있어요.
               </p>
               <p>
-                추천 검색어나 품목을 누르면 배출 방법 예시를 바로 볼 수 있어요.
+                여러 품목이 나오면 버리려는 물품과 재질이 같은 항목을 골라 주세요.
               </p>
               <p>
-                현재 이름 검색과 사진 인식은 시연용으로 페트병 예시를 보여줘요.
+                사진 인식은 시연용으로 페트병 예시를 보여줘요.
                 사진은 전송하거나 저장하지 않아요.
               </p>
             </>
           ) : panel === "photo" ? (
             <>
               <h2 id="heading">사진으로 찾기</h2>
-              <p>물품 하나가 선명하게 나온 사진을 선택해 주세요.</p>
+              <p>사진 인식은 시연용이에요. 어떤 사진을 선택해도 페트병 예시가 나와요.</p>
               <input
                 type="file"
                 aria-label="사진 파일"
@@ -294,23 +331,43 @@ export default function Home() {
                 배출 방법 보기
               </button>
             </>
+          ) : panel === 'web' ? (
+            <><h2 id="heading">‘{text}’ 검색 중…</h2><p role="status">웹에서 물건의 종류와 배출 방법을 확인하고 있어요.</p><div className="mt-6 space-y-3 motion-safe:animate-pulse" aria-hidden="true"><div className="h-3 rounded bg-emerald-100"/><div className="h-3 w-4/5 rounded bg-emerald-100"/></div></>
+          ) : panel === 'failed' || panel === 'limited' ? (
+            <><h2 id="heading">{panel==='limited'?'검색 요청이 많아요':'웹 검색을 마치지 못했어요'}</h2><p>{panel==='limited'?'몇 분 후 다시 시도해 주세요.':'다시 시도해 주세요. 계속되면 앱 관리자에게 알려 주세요.'}</p><button className="primary" onClick={()=>research(text)}>다시 검색하기</button><button className="mt-4 w-full font-semibold text-emerald-800" onClick={()=>lookup(text)}>품목사전에서 찾기</button></>
+          ) : panel === 'parts' ? (
+            <><h2 id="heading">{text}</h2><p>버리려는 부분이나 포장 재질을 골라 주세요.</p>{partButtons(parts)}</>
           ) : typeof panel === "string" ? (
-            <h2 role="status" id="heading">
+            <><h2 role="status" id="heading">
               {panel === "loading"
                 ? "찾고 있어요…"
                 : panel === "empty"
-                  ? "물품을 찾지 못했어요. 다른 이름이나 사진으로 시도해 주세요."
-                  : "잠시 후 다시 시도해 주세요."}
+                  ? "일치하는 물품이 없어요"
+                  : "품목사전에 연결하지 못했어요"}
             </h2>
+            {panel !== 'loading' && <>
+              <p>{panel === 'empty' ? '버리려는 물품과 같은 종류나 재질을 골라 보세요.' : '잠시 후 다시 검색해 주세요.'}</p>
+              {panel === 'empty' && partButtons(['과자봉지','과자','플라스틱','음료캔','무색페트병','유리병','종이','비닐'])}
+              <a className="mt-4 block text-emerald-800 underline" href={'https://www.wasteguide.or.kr/front/search/search.do?searchWrd='+encodeURIComponent(text)} target="_blank" rel="noreferrer">분리배출 누리집에서 통합 검색</a>
+              <button className="primary" onClick={()=>{dialog.current?.close();input.current?.select()}}>검색어 바꾸기</button>
+            </>}
+            </>
+          ) : 'items' in panel ? (
+            <><h2 id="heading">‘{text}’ 검색 결과</h2>
+              <p>배출할 물품을 선택해 주세요.</p>
+              <div className="mt-3 divide-y divide-emerald-100">{panel.items.map(item=><button key={item.id} className="flex w-full items-center justify-between py-3 text-left font-semibold hover:text-emerald-700" onClick={()=>lookup(text,item.id)}>{item.name}<ChevronRight size={18}/></button>)}</div>
+            </>
           ) : (
             <>
-              <h2 id="heading">{panel.name}</h2>
+              {parts.length>1 && <div className="mb-2 pr-9 text-sm font-semibold text-emerald-800">{text}</div>}
+              <h2 id="heading">{parts.length>1 ? labels[panel.name] ?? panel.name : panel.name}</h2>
               <b className="text-emerald-700">
                 {panel.category} {panel.example && "· 배출 방법 예시"}
               </b>
-              {demo && (
+              <GuideMotion key={panel.name} kind={sceneFor(panel)} />
+              {panel.example && (
                 <p>
-                  아직 {photo ? "사진 인식" : "이름 검색"}을 연결하기 전이라
+                  아직 사진 인식을 연결하기 전이라
                   페트병 예시를 보여드려요.
                 </p>
               )}
@@ -324,7 +381,12 @@ export default function Home() {
                   </li>
                 ))}
               </ol>
+              {!!panel.notes?.length && <div className="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-950"><strong>배출 전 확인</strong><ul className="mt-1 list-disc space-y-1 pl-4">{panel.notes.map((note,i)=><li key={i}>{note}</li>)}</ul></div>}
+              {parts.length>1 && <><p>다른 부분을 버리시나요?</p>{partButtons(parts.filter(p=>p!==part))}</>}
               <p>지역별로 배출 방법이 다를 수 있어요.</p>
+              {panel.refs && <><p className="!mt-1 !text-sm">AI가 정리한 내용이라 틀릴 수 있어요.</p><details className="mt-4 border-t border-emerald-100 pt-3 text-sm"><summary className="cursor-pointer font-semibold text-emerald-800">참고한 자료 {panel.refs.length}개</summary>{panel.refs.map(ref=><a key={ref.url} className="mt-3 block text-emerald-800 underline underline-offset-4" href={ref.url} target="_blank" rel="noreferrer">{ref.title}</a>)}</details></>}
+              {panel.source && <a className="text-sm text-emerald-800 underline underline-offset-4" target="_blank" rel="noreferrer" href={panel.source}>출처: 생활폐기물 분리배출 누리집</a>}
+              {choices && <button className="mt-4 block font-semibold text-emerald-800" onClick={()=>open(choices)}>검색 결과로 돌아가기</button>}
               <button
                 className="primary"
                 onClick={() => {

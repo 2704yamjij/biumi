@@ -4,6 +4,8 @@ import { inquiryStatus, settings } from "../src/content";
 import { canMove } from "../src/lib/status";
 import { type Bindings, bad, clean, describeError, ownerOnly, rateLimited } from "./lib";
 import { mountSettings } from "./settings";
+import { detail, search } from './disposal';
+import {identify} from './identify';
 
 const app = new Hono<{ Bindings: Bindings }>().basePath("/api");
 
@@ -14,6 +16,25 @@ app.use("*", async (c, next) => {
 });
 
 app.get("/health", c => c.json({ ok: true }));
+app.post('/identify',async c=>{
+  const body=await c.req.json().catch(()=>null);
+  const q=clean(body?.q,80);
+  if(!q) return c.json({error:true},400);
+  if(await rateLimited(c,'identify',20,300)) return c.json({limited:true},429);
+  try {return c.json({guide:await identify(c.env,q)})}
+  catch(e){console.warn('identify',e instanceof Error && /^(exa|chat)\//.test(e.message)?e.message:'unavailable');return c.json({error:true},503)}
+});
+app.get('/disposal', async c => {
+  const q = c.req.query('q')?.trim();
+  const id = c.req.query('id');
+  try {
+    if (id && /^\d{1,7}$/.test(id)) return c.json(await detail(id));
+    if (q && q.length <= 20) return c.json(await search(q));
+    return c.json({items:[]},400);
+  } catch {
+    return c.json({unavailable:true},502);
+  }
+});
 
 app.get("/admin/summary", ownerOnly, c => c.json({ ok: true }));
 

@@ -43,7 +43,12 @@ const quote = value => {
 
 // .dev.vars(직접 넣은 값)를 먼저, 프로젝트 비밀을 나중에: 같은 이름이면 설정 화면의 값이 이긴다.
 function envFileArgs() {
-  const lines = Object.entries(projectSecrets()).map(([k, v]) => `${k}=${quote(v)}`);
+  const vars = projectSecrets();
+  // 앱 AI 설정은 실행 환경에서 직접 전달되기도 한다.
+  for (const key of ['BAZE_API_BASE', 'BAZE_API_KEY']) {
+    if (!vars[key] && process.env[key]) vars[key] = process.env[key];
+  }
+  const lines = Object.entries(vars).map(([k, v]) => `${k}=${quote(v)}`);
   writeFileSync(WORKER_ENV, lines.join("\n") + "\n", { mode: 0o600 });
   chmodSync(WORKER_ENV, 0o600);
   return [".env", ".dev.vars", WORKER_ENV].filter(f => existsSync(f)).flatMap(f => ["--env-file", f]);

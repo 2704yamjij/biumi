@@ -1,8 +1,12 @@
 export type Guide = {
+  motion?: import('./motion').Motion;
   name: string;
   category: string;
   steps: string[];
   example?: boolean;
+  source?: string;
+  notes?: string[];
+  refs?: {title:string;url:string}[];
 };
 
 export const samples: Guide[] = [
@@ -55,9 +59,13 @@ export const samples: Guide[] = [
   example: true,
 }));
 
-// 이름 검색 담당: 예시 반환 대신 검색한 결과를 반환하세요. 결과가 없으면 null.
-export async function findByName(_name: string): Promise<Guide | null> {
-  return samples[0];
+export type Choices = { items: {id:string;name:string}[] };
+export async function findByName(name: string, id?:string): Promise<Guide | Choices | null> {
+  const params = new URLSearchParams(id ? {id} : {q:name});
+  const res = await fetch(`/api/disposal?${params}`);
+  if (!res.ok) throw Error('lookup');
+  const result: Guide | Choices = await res.json();
+  return 'items' in result && !result.items.length ? null : result;
 }
 
 // 사진 담당: 선택한 사진 원본을 받아 같은 형식의 결과를 반환하세요. 인식 실패 시 null.
